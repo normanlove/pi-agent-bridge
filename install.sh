@@ -2,14 +2,14 @@
 # pi-agent-bridge installer - installs pi-api (and optionally the web console) on a Raspberry Pi / Debian-family Linux.
 #   sudo ./install.sh                      pi-api only (127.0.0.1:8791) + the `piapi` command + an admin token file
 #   sudo ./install.sh --console            also the password-protected web console (127.0.0.1:8822)
-# Options: --port N   --console-port N   --user NAME (console user, default piagent)   --no-systemd   --prefix DIR (test install into DIR, no users/services)
+# Options: --port N   --console-port N   --console-host ADDR (default 127.0.0.1; 0.0.0.0 = reachable on your network over plain HTTP)   --user NAME (console user, default piagent)   --no-systemd   --prefix DIR (test install into DIR, no users/services)
 set -euo pipefail
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-PORT=8791; CPORT=8822; CONSOLE=0; NOSYS=0; PREFIX=""; CUSER=piagent
+PORT=8791; CPORT=8822; CHOST=127.0.0.1; CONSOLE=0; NOSYS=0; PREFIX=""; CUSER=piagent
 die() { echo "ERROR: $*" >&2; exit 1; }
 say() { echo "==> $*"; }
 while [ $# -gt 0 ]; do case "$1" in
-  --console) CONSOLE=1;; --no-systemd) NOSYS=1;; --port) PORT=$2; shift;; --console-port) CPORT=$2; shift;;
+  --console) CONSOLE=1;; --no-systemd) NOSYS=1;; --port) PORT=$2; shift;; --console-port) CPORT=$2; shift;; --console-host) CHOST=$2; shift;;
   --user) CUSER=$2; shift;; --prefix) PREFIX=$(mkdir -p "$2" && cd "$2" && pwd); NOSYS=1; shift;;
   -h|--help) sed -n 2,6p "$0"; exit 0;; *) die "unknown option $1 (try --help)";; esac; shift; done
 [ "$(id -u)" = 0 ] || [ -n "$PREFIX" ] || die "run as root (sudo ./install.sh)"
@@ -87,7 +87,7 @@ if [ "$CONSOLE" = 1 ]; then
   [ -s "$CHOME/.pi-read-token" ]  || { TOKRAW console-read read > "$CHOME/.pi-read-token" 2>/dev/null || true; }
   chmod 600 "$CHOME/.pi-admin-token" "$CHOME/.pi-read-token"
   if [ ! -f "$CETC/config.json" ]; then
-    printf '{\n  "host": "127.0.0.1",\n  "port": %s,\n  "dataDir": "%s",\n  "piapi": "%s",\n  "apiUrl": "http://127.0.0.1:%s/v1",\n  "secret": "%s"\n}\n' "$CPORT" "$CHOME" "$BIN/piapi" "$PORT" "$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')" > "$CETC/config.json"
+    printf '{\n  "host": "%s",\n  "port": %s,\n  "dataDir": "%s",\n  "piapi": "%s",\n  "apiUrl": "http://127.0.0.1:%s/v1",\n  "secret": "%s"\n}\n' "$CHOST" "$CPORT" "$CHOME" "$BIN/piapi" "$PORT" "$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')" > "$CETC/config.json"
   fi
   if [ -z "$PREFIX" ]; then chown -R "$CUSER:$CUSER" "$CHOME"; chown root:"$CUSER" "$CETC" "$CETC/config.json"; chmod 750 "$CETC"; chmod 640 "$CETC/config.json"; fi
   # the console's own sub-URL for pi-api (token files are read by piapi via PIAPI_TOKEN_FILE)

@@ -63,7 +63,7 @@ function historyPrompt(conv, text) {
 
 // ------------------------------------------------------------------ agents
 const HOME = process.env.HOME || cfg.dataDir;
-const SEARCH = [path.dirname(cfg.piapi), path.join(HOME, '.local/bin'), path.join(HOME, '.npm-global/bin'), '/usr/local/bin', '/usr/bin', '/bin'];
+const SEARCH = ['/opt/pab-node/bin', path.dirname(cfg.piapi), path.join(HOME, '.local/bin'), path.join(HOME, '.npm-global/bin'), '/usr/local/bin', '/usr/bin', '/bin'];
 const PATH_ENV = SEARCH.concat((process.env.PATH || '').split(':')).filter(Boolean).join(':');
 function which(bin) { for (const d of PATH_ENV.split(':')) { try { fs.accessSync(path.join(d, bin), fs.constants.X_OK); return path.join(d, bin); } catch (e) { } } return null; }
 const tokenFor = mode => (mode === 'read' ? cfg.tokenRead : cfg.tokenFull);

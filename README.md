@@ -10,19 +10,23 @@ Give AI agents safe-ish hands on a Raspberry Pi, and a web page to talk to them 
 
 > **Read [SECURITY.md](SECURITY.md) before installing.** pi-api runs commands as **root**. Anyone with an admin token, or who can log in to the console with Pi access on, owns the machine. Keep both on `127.0.0.1` and publish them only behind HTTPS or a private network (Tailscale, WireGuard).
 
-## Quick start
+## Install (one line)
 
-On a 64-bit Raspberry Pi OS / Debian (Pi 4 or 5 recommended; 4 GB+ RAM if you want Claude Code on it):
+On a 64-bit Raspberry Pi OS / Debian (Pi 4 or 5 recommended; 4 GB+ RAM if you want Claude Code on it), paste this into a terminal:
 
 ```bash
-git clone https://github.com/normanlove/pi-agent-bridge.git
-cd pi-agent-bridge
-sudo ./install.sh --console          # asks for a console password; pi-api only: leave out --console
-sudo ./agents/install-agent.sh claude   # or codex, gemini, copilot, opencode, goose, qwen, aider, ollama
-sudo -u piagent -H claude             # sign the agent in once (see agents/INSTALL-AGENTS.md for each agent)
+curl -fsSL https://raw.githubusercontent.com/normanlove/pi-agent-bridge/main/get.sh | sudo bash
 ```
 
-Then open `http://127.0.0.1:8822` on the Pi, or set up HTTPS / a VPN to reach it from elsewhere ([docs/REVERSE-PROXY.md](docs/REVERSE-PROXY.md)), sign in with your console password, pick an agent, set **Pi access**, and ask it to do something ("what is using the disk?").
+It installs the prerequisites (and a private Node.js if yours is too old), pi-api, the web console, and the AI agents you pick from a short menu, then offers to sign each agent in (it prints a link to open on your phone or laptop). With no terminal it uses defaults: Claude Code + Codex and a generated password, printed once at the end. Options go after `bash -s --`, for example:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/normanlove/pi-agent-bridge/main/get.sh | sudo bash -s -- --agents claude,codex,opencode --lan
+```
+
+`--agents` takes any of `claude codex gemini copilot opencode goose qwen aider ollama` (or `all` / `none`); `--lan` makes the console reachable from your home network over plain HTTP (the default is this Pi only; see [docs/REVERSE-PROXY.md](docs/REVERSE-PROXY.md) for HTTPS); `--no-console` installs pi-api alone; `--help` lists the rest. Prefer to read before running? Download `get.sh`, read it, then `sudo bash get.sh`. Manual install: clone the repo and run `sudo ./install.sh --console`, then `sudo ./agents/install-agent.sh claude`.
+
+Then open the console address it prints, sign in with your console password, pick an agent, set **Pi access**, and ask it to do something ("what is using the disk?").
 
 What the installer does: copies pi-api to `/opt/pi-api`, creates `/etc/pi-api` (tokens, hashed) and `/var/lib/pi-api` (audit log, file history, trash), installs `pi-api` and `piapi` to `/usr/local/bin`, creates an admin token saved to `/root/.pi-api-admin-token`, and starts `pi-api.service` on `127.0.0.1:8791`. With `--console` it also creates an unprivileged `piagent` user, a read and an admin token for it, and `pi-agent-console.service` on `127.0.0.1:8822`.
 
@@ -56,8 +60,8 @@ tests/selftest.sh              end-to-end test of pi-api + piapi + console on a 
 
 ## Status - what has and has not been tested
 
-Tested by the authors on a Raspberry Pi 5 (Debian 13, Python 3.13, Node 20): pi-api (all endpoints, token scopes), `piapi` (every subcommand), the MCP tool server, the console login, chat, stop and conversation storage with **Claude Code** and **OpenAI Codex**, and a sandboxed `install.sh --prefix` run (`tests/selftest.sh`).
-**Not tested:** the Gemini CLI, Copilot CLI, OpenCode, Goose and Qwen Code adapters (they use each project's documented non-interactive flags, labelled *experimental* in the UI), the agent installers other than the two above, a fresh-SD-card install, and 32-bit OS. Agent CLIs change quickly: if a flag has moved, the adapter lives in one object in `console/server.js`.
+Tested by the authors on a Raspberry Pi 5 (Debian 13, Python 3.13, system Node 20 without npm): pi-api (all endpoints, token scopes), `piapi` (every subcommand), the MCP tool server, the console login, chat, stop and conversation storage with **Claude Code** (Full access) and **OpenAI Codex** (Read-only), a sandboxed `install.sh --prefix` run and the `get.sh` options (`tests/selftest.sh`), and the **agent installers for Claude Code, Codex, Gemini CLI, Copilot CLI, OpenCode, Goose, Qwen Code and Aider** (each installed for a fresh user, including the automatic download of a private Node.js 22 where the system one is too old, and `--version` run).
+**Not tested:** the console adapters for Gemini, Copilot, OpenCode, Goose and Qwen (they use each project's documented non-interactive flags and are labelled *experimental* in the UI), signing any agent in, the Ollama installer, a complete `get.sh` run (non-sandbox) on a clean SD card, and 32-bit OS. Agent CLIs change quickly: if a flag has moved, the adapter lives in one object in `console/server.js`.
 
 ## Uninstall
 
