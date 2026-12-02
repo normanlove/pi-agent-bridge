@@ -7,7 +7,7 @@ for s in pi-agent-console pi-api; do
   systemctl disable --now "$s" 2>/dev/null || true; rm -f "/etc/systemd/system/$s.service"
 done
 systemctl daemon-reload 2>/dev/null || true
-rm -rf /opt/pi-api /opt/pi-agent-console; rm -f /usr/local/bin/pi-api /usr/local/bin/piapi
+rm -rf /opt/pi-api /opt/pi-agent-console; rm -f /usr/local/bin/pi-api /usr/local/bin/piapi /usr/local/bin/pi-agent-https
 if [ "$PURGE" = 1 ]; then
   rm -rf /etc/pi-api /var/lib/pi-api /etc/pi-agent-console /var/lib/pi-agent-console /root/.pi-api-admin-token
   userdel piagent 2>/dev/null || true

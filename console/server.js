@@ -5,13 +5,13 @@
  * SECURITY: with Pi access on, whoever can log in here can make the agent change anything on the Pi. Keep it
  * behind HTTPS or a private network (see docs/REVERSE-PROXY.md) and use a long password. */
 'use strict';
-const http = require('http'), fs = require('fs'), path = require('path'), crypto = require('crypto');
+const http = require('http'), https = require('https'), fs = require('fs'), path = require('path'), crypto = require('crypto');
 const { spawn } = require('child_process');
 
 const CONFIG_FILE = process.env.PAC_CONFIG || '/etc/pi-agent-console/config.json';
 const readJSON = (f, d) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch (e) { return d; } };
 const cfg = Object.assign({ host: '127.0.0.1', port: 8822, dataDir: '/var/lib/pi-agent-console', piapi: '/usr/local/bin/piapi',
-  tokenFull: '', tokenRead: '', sessionHours: 12, mcp: path.join(__dirname, 'pi-mcp.js'), passwordHash: '', secret: '', enabledAgents: null, apiUrl: 'http://127.0.0.1:8791/v1' }, readJSON(CONFIG_FILE, {}));
+  tokenFull: '', tokenRead: '', sessionHours: 12, mcp: path.join(__dirname, 'pi-mcp.js'), passwordHash: '', secret: '', enabledAgents: null, apiUrl: 'http://127.0.0.1:8791/v1', tlsCert: '', tlsKey: '', secureCookie: false, hsts: false }, readJSON(CONFIG_FILE, {}));
 cfg.tokenFull = cfg.tokenFull || path.join(cfg.dataDir, '.pi-admin-token');
 cfg.tokenRead = cfg.tokenRead || path.join(cfg.dataDir, '.pi-read-token');
 const SECRET = cfg.secret || crypto.randomBytes(32).toString('hex');
@@ -158,10 +158,10 @@ const send = (res, code, obj, h) => { res.writeHead(code, Object.assign({ 'Conte
 const body = req => new Promise(r => { let b = ''; req.on('data', c => { b += c; if (b.length > 300000) req.destroy(); }); req.on('end', () => { try { r(JSON.parse(b || '{}')); } catch (e) { r({}); } }); });
 let INDEX = ''; try { INDEX = fs.readFileSync(path.join(__dirname, 'public', 'index.html')); } catch (e) { }
 
-http.createServer(async (req, res) => {
+const handler = async (req, res) => {
   try {
     const u = new URL(req.url, 'http://x'), p = u.pathname.replace(/\/+$/, '') || '/';
-    if (req.method === 'GET' && p === '/') { res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Frame-Options': 'DENY', 'Content-Security-Policy': "default-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'" }); return res.end(INDEX); }
+    if (req.method === 'GET' && p === '/') { res.writeHead(200, Object.assign({ 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Frame-Options': 'DENY', 'Content-Security-Policy': "default-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'" }, cfg.hsts && req.socket.encrypted ? { 'Strict-Transport-Security': 'max-age=31536000' } : {})); return res.end(INDEX); }
     if (!p.startsWith('/api/')) return send(res, 404, { error: 'not found' });
     if (req.method !== 'GET' && req.headers['x-requested-with'] !== 'pac') return send(res, 403, { error: 'bad request' });
     if (p === '/api/login' && req.method === 'POST') {
@@ -169,7 +169,7 @@ http.createServer(async (req, res) => {
       const b = await body(req);
       if (!cfg.passwordHash) return send(res, 503, { error: 'No password set: run set-password.js (see README).' });
       if (!verifyPassword(b.password || '')) { FAILS.get(ip).push(Date.now()); return send(res, 401, { error: 'Wrong password.' }); }
-      return send(res, 200, { ok: true }, { 'Set-Cookie': 'pac_sess=' + newSession() + '; Path=/; HttpOnly; SameSite=Strict; Max-Age=' + cfg.sessionHours * 3600 + (req.headers['x-forwarded-proto'] === 'https' ? '; Secure' : '') });
+      return send(res, 200, { ok: true }, { 'Set-Cookie': 'pac_sess=' + newSession() + '; Path=/; HttpOnly; SameSite=Strict; Max-Age=' + cfg.sessionHours * 3600 + (cfg.secureCookie || req.socket.encrypted || req.headers['x-forwarded-proto'] === 'https' ? '; Secure' : '') });
     }
     if (!sessionOk(req)) return send(res, 401, { error: 'login' });
     if (p === '/api/logout') return send(res, 200, { ok: true }, { 'Set-Cookie': 'pac_sess=; Path=/; Max-Age=0' });
@@ -193,4 +193,7 @@ http.createServer(async (req, res) => {
     if (p === '/api/stop' && req.method === 'POST') { const b = await body(req), j = JOBS.get(b.job); if (j && j.proc) { j.error = j.error || 'Stopped.'; j.proc.kill('SIGTERM'); } return send(res, 200, { ok: true }); }
     send(res, 404, { error: 'not found' });
   } catch (e) { send(res, 500, { error: String(e && e.message || e) }); }
-}).listen(cfg.port, cfg.host, () => console.log('pi-agent-console listening on ' + cfg.host + ':' + cfg.port));
+};
+let tlsOpts = null;
+if (cfg.tlsCert && cfg.tlsKey) { try { tlsOpts = { cert: fs.readFileSync(cfg.tlsCert), key: fs.readFileSync(cfg.tlsKey) }; } catch (e) { console.error('HTTPS is configured but the certificate cannot be read (' + e.message + ') - refusing to start without it'); process.exit(1); } }
+(tlsOpts ? https.createServer(tlsOpts, handler) : http.createServer(handler)).listen(cfg.port, cfg.host, () => console.log('pi-agent-console listening on ' + (tlsOpts ? 'https://' : 'http://') + cfg.host + ':' + cfg.port));

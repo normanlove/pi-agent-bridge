@@ -8,16 +8,18 @@
 #   --agents LIST   comma list of: claude codex gemini copilot opencode goose qwen aider ollama   (or "all" / "none"; default: ask, or claude,codex when there is no terminal)
 #   --no-console    install pi-api only (no web chat, no agents)
 #   --lan           let the console be reached from your home network over plain HTTP (default: this Pi only; see docs/REVERSE-PROXY.md for HTTPS)
+#   --https MODE    HTTPS for the console (VERY STRONGLY RECOMMENDED): tailscale | domain | selfsigned | skip   (default: ask; selfsigned when there is no terminal)
+#   --domain NAME   with --https domain: the domain that points at this Pi        --email ADDR   contact address for Let's Encrypt
 #   --no-signin     do not offer to sign the agents in
 #   --yes           never ask questions (use defaults; a password is generated if PAC_PASSWORD is not set)
 #   --ref REF       install a branch or tag instead of main            --prefix DIR   test install into DIR (no users, services or agents)
 # Read this script before running it: curl ... | sudo bash runs whatever it downloads.
 set -euo pipefail
 REPO=${PAB_REPO:-normanlove/pi-agent-bridge}; REF=${PAB_REF:-main}
-AGENTS=""; CONSOLE=1; LAN=0; SIGNIN=1; YES=0; PREFIX=""
+AGENTS=""; CONSOLE=1; LAN=0; SIGNIN=1; YES=0; PREFIX=""; HTTPS=""; DOMAIN=""; EMAIL=""; HTTPS_URL=""
 while [ $# -gt 0 ]; do case "$1" in
-  --agents) AGENTS=$2; shift;; --no-console) CONSOLE=0;; --lan) LAN=1;; --no-signin) SIGNIN=0;; --yes|-y) YES=1;;
-  --ref) REF=$2; shift;; --prefix) PREFIX=$2; shift;; -h|--help) sed -n 2,14p "$0"; exit 0;;
+  --agents) AGENTS=$2; shift;; --no-console) CONSOLE=0;; --lan) LAN=1;; --no-signin) SIGNIN=0;; --https) HTTPS=$2; shift;; --domain) DOMAIN=$2; shift;; --email) EMAIL=$2; shift;; --yes|-y) YES=1;;
+  --ref) REF=$2; shift;; --prefix) PREFIX=$2; shift;; -h|--help) sed -n 2,17p "$0"; exit 0;;
   *) echo "unknown option $1 (try --help)" >&2; exit 1;; esac; shift; done
 say() { printf '\n\033[1m==> %s\033[0m\n' "$*"; }
 die() { echo "ERROR: $*" >&2; exit 1; }
@@ -80,6 +82,45 @@ fi
 [ "$AGENTS" = all ] && AGENTS="claude,codex,gemini,copilot,opencode,goose,qwen,aider,ollama"
 [ "$AGENTS" = none ] && AGENTS=""
 
+# ---- 4b. HTTPS (asked now so every question comes before the install starts)
+if [ "$CONSOLE" = 1 ]; then
+  case "$HTTPS" in tailscale|selfsigned|skip|"") ;; domain) [ -n "$DOMAIN" ] || die "--https domain needs --domain NAME";; *) die "--https must be tailscale, domain, selfsigned or skip";; esac
+  if [ -z "$HTTPS" ]; then
+    if [ "$TTY" = 1 ]; then
+      cat > /dev/tty <<'HTTPSMENU'
+
+  ==========================================================================================
+   HTTPS  -  VERY STRONGLY RECOMMENDED.  PLEASE DO NOT SKIP THIS STEP.
+   Without it your console password, and everything you tell the agent, crosses the network
+   in clear text. Anyone who can see that traffic could take full control of this Pi.
+  ==========================================================================================
+    1) Tailscale (recommended)  A real, trusted HTTPS address you can open from your phone anywhere,
+                                private to you. Free account, no router changes, no domain needed.
+    2) My own domain            A real Let's Encrypt certificate. Needs a domain pointing at this Pi and
+                                ports 80 and 443 forwarded on your router, which puts the console on
+                                the internet (use a long password).
+    3) This network only        Encrypted with a self-signed certificate. No account or domain; your
+                                browser shows a one-time "not trusted" warning you must accept.
+    4) Skip                     NOT recommended.
+HTTPSMENU
+      while :; do
+        c=$(ask "Choose 1-4 [1]: "); c=${c:-1}
+        case "$c" in
+          1) HTTPS=tailscale; break;;
+          2) HTTPS=domain; DOMAIN=${DOMAIN:-$(ask "Your domain name (e.g. pi.example.com): ")}; EMAIL=${EMAIL:-$(ask "Email for Let's Encrypt expiry notices: ")}; [ -n "$DOMAIN" ] && break;;
+          3) HTTPS=selfsigned; break;;
+          4) printf '\n  Skipping HTTPS leaves your login and your Pi open to anyone on the network path.\n' > /dev/tty
+             r=$(ask "  Type SKIP (capitals) to continue without HTTPS, or press Enter to choose again: "); [ "$r" = SKIP ] && { HTTPS=skip; break; };;
+        esac
+      done
+    else
+      HTTPS=selfsigned; echo "No terminal to ask on: setting up a self-signed HTTPS certificate (re-run with --https tailscale or --https domain for a trusted one, or --https skip to opt out)."
+    fi
+  fi
+  if [ "$HTTPS" = domain ] && [ -z "$EMAIL" ] && [ "$TTY" = 1 ]; then EMAIL=$(ask "Email for Let's Encrypt expiry notices: "); fi
+  if [ "$HTTPS" != skip ] && [ "$LAN" = 1 ]; then echo "(--lan is not needed with HTTPS; the HTTPS step decides how the console is reached)"; LAN=0; fi
+fi
+
 # ---- 5. install pi-api (+ console)
 ARGS=()
 [ "$CONSOLE" = 1 ] && ARGS+=(--console)
@@ -99,6 +140,15 @@ if [ -n "$AGENTS" ] && [ -z "$PREFIX" ]; then
   done
 fi
 
+# ---- 6b. HTTPS
+if [ "$CONSOLE" = 1 ] && [ "$HTTPS" != skip ] && [ -n "$HTTPS" ]; then
+  say "Setting up HTTPS ($HTTPS)"
+  HARGS=("$HTTPS"); [ -n "$DOMAIN" ] && HARGS+=(--domain "$DOMAIN"); [ -n "$EMAIL" ] && HARGS+=(--email "$EMAIL"); [ -n "$PREFIX" ] && HARGS+=(--prefix "$PREFIX")
+  if bash ./https/setup-https.sh "${HARGS[@]}" 2>&1 | tee "$WORK/https.log"; then HTTPS_URL=$(sed -n 's/^HTTPS_URL=//p' "$WORK/https.log" | tail -1)
+  fi
+  [ -n "$HTTPS_URL" ] || { echo; echo "!! HTTPS setup did NOT finish. The console is still plain HTTP on this Pi only (127.0.0.1). Fix the problem above and run:  sudo pi-agent-https $HTTPS"; }
+fi
+
 # ---- 7. sign-in
 login_cmd() { case "$1" in claude) echo "claude auth login";; codex) echo "codex login";; opencode) echo "opencode auth login";; goose) echo "goose configure";;
   gemini) echo "";; copilot) echo "copilot";; qwen) echo "qwen";; *) echo "";; esac; }
@@ -114,7 +164,9 @@ fi
 IP=$(hostname -I 2>/dev/null | awk '{print $1}')
 say "All done"
 if [ "$CONSOLE" = 1 ]; then
-  echo "Web console : $([ "$LAN" = 1 ] && echo "http://${IP:-<pi-ip>}:8822  (plain HTTP on your home network - do not expose it to the internet)" || echo "http://127.0.0.1:8822  (this Pi only; for your phone/laptop use --lan or see docs/REVERSE-PROXY.md)")"
+  if [ -n "$HTTPS_URL" ]; then echo "Web console : $HTTPS_URL   (HTTPS)"
+  elif [ "$HTTPS" = skip ]; then echo "Web console : $([ "$LAN" = 1 ] && echo "http://${IP:-<pi-ip>}:8822" || echo "http://127.0.0.1:8822")   (PLAIN HTTP - you skipped HTTPS: the password is sent in clear text. Fix this later with:  sudo pi-agent-https tailscale   (or domain / selfsigned; see docs/HTTPS.md))"
+  else echo "Web console : http://127.0.0.1:8822   (this Pi only: HTTPS setup did not finish, see above)"; fi
   [ "${GENERATED:-0}" = 1 ] && echo "Password    : $PAC_PASSWORD     <- generated for you, shown once; change it with: sudo node /opt/pi-agent-console/set-password.js /etc/pi-agent-console/config.json"
 fi
 echo "Admin token : saved in /root/.pi-api-admin-token   (read it with: sudo cat /root/.pi-api-admin-token)"

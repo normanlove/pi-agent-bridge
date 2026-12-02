@@ -1,5 +1,7 @@
 # Reaching the console from outside the Pi
 
+> The installer can set up HTTPS for you (Tailscale, Let's Encrypt or self-signed): see [HTTPS.md](HTTPS.md). This page is for people who prefer their own reverse proxy.
+
 The console (`127.0.0.1:8822`) and pi-api (`127.0.0.1:8791`) are deliberately not exposed. Pick **one** way to reach the console; do not publish pi-api itself unless you really need remote API access.
 
 ## Option 1: Tailscale (simplest and safest)

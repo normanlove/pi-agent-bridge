@@ -15,7 +15,7 @@ pi-api is **remote root access by design**. Treat it like an SSH key with no pas
 - Agent API keys live in `/etc/pi-agent-console/env` (create it yourself, mode 640 root:piagent) or in the agent's own login files in `/var/lib/pi-agent-console`.
 
 ## Hardening checklist
-1. Keep `127.0.0.1` bindings; reach the console through Caddy/nginx/Apache with TLS, a tunnel, or Tailscale (`docs/REVERSE-PROXY.md`).
+1. **Use HTTPS** (the installer asks; see `docs/HTTPS.md`). Skipping it sends your password and every message in clear text. Keep `127.0.0.1` bindings otherwise; alternatives are Caddy/nginx/Apache with TLS, a tunnel, or Tailscale (`docs/REVERSE-PROXY.md`).
 2. Add a second layer in front of the console (HTTP basic auth, Tailscale ACLs, or Cloudflare Access).
 3. Use separate tokens per client (`pi-api token create NAME`), revoke what you do not use, and review `pi-api log 100`.
 4. Back up the Pi. `history/` and `trash/` help with single mistakes, not with a wiped disk.

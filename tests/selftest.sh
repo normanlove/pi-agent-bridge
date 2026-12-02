@@ -42,7 +42,7 @@ cat >/dev/null
 echo '{"type":"result","subtype":"success","result":"fake reply from claude","session_id":"sess1"}'
 EOF
 chmod +x "$T/fakebin/claude"
-PATH="$T/fakebin:$PATH" HOME="$T/home" PAC_CONFIG="$T/etc/pi-agent-console/config.json" node "$T/opt/pi-agent-console/server.js" >"$T/console.log" 2>&1 & PIDS+=($!)
+PATH="$T/fakebin:$PATH" HOME="$T/home" PAC_CONFIG="$T/etc/pi-agent-console/config.json" node "$T/opt/pi-agent-console/server.js" >"$T/console.log" 2>&1 & CPID=$!; PIDS+=($!)
 for i in $(seq 1 20); do curl -s -m 1 http://127.0.0.1:$CP/ >/dev/null 2>&1 && break; sleep 0.3; done
 C() { curl -s -b "$T/jar" -c "$T/jar" -H 'X-Requested-With: pac' -H 'Content-Type: application/json' "$@"; }
 check "login page served" "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:$CP/)" 200
@@ -56,4 +56,19 @@ for i in $(seq 1 25); do J=$(C "http://127.0.0.1:$CP/api/job?id=$JOB"); printf '
 has "chat reply relayed" "$J" 'fake reply from claude'
 has "conversation saved" "$(C "http://127.0.0.1:$CP/api/conv?id=$CONV")" '"assistant"'
 has "unknown Pi access level refused" "$(C -X POST http://127.0.0.1:$CP/api/chat -d '{"text":"x","agent":"claude","pi":"bogus"}')" 'no token installed'
+echo "== https (self-signed)"
+bash "$HERE/https/setup-https.sh" selfsigned --prefix "$T" --port 18443 >"$T/https.log" 2>&1 && ok "setup-https.sh selfsigned" || bad "setup-https.sh selfsigned" "$(tail -3 "$T/https.log")"
+has "reports the https address" "$(cat "$T/https.log")" 'HTTPS_URL=https://'
+check "private key not world-readable" "$(stat -c %a "$T/etc/pi-agent-console/tls/key.pem")" 640
+has "certificate covers 127.0.0.1" "$(openssl x509 -in "$T/etc/pi-agent-console/tls/cert.pem" -noout -ext subjectAltName 2>/dev/null)" '127.0.0.1'
+kill "$CPID" 2>/dev/null; wait "$CPID" 2>/dev/null
+PATH="$T/fakebin:$PATH" HOME="$T/home" PAC_CONFIG="$T/etc/pi-agent-console/config.json" node "$T/opt/pi-agent-console/server.js" >"$T/console-tls.log" 2>&1 & PIDS+=($!)
+for i in $(seq 1 20); do curl -sk -m 1 https://127.0.0.1:18443/ >/dev/null 2>&1 && break; sleep 0.3; done
+check "page served over HTTPS" "$(curl -sk -o /dev/null -w '%{http_code}' https://127.0.0.1:18443/)" 200
+check "certificate is not trusted without -k (self-signed)" "$(curl -s -o /dev/null -w '%{http_code}' -m 5 https://127.0.0.1:18443/)" 000
+check "plain HTTP no longer works on that port" "$(curl -s -o /dev/null -w '%{http_code}' -m 5 http://127.0.0.1:18443/)" 000
+has "login cookie is Secure over HTTPS" "$(curl -sk -i -H 'X-Requested-With: pac' -H 'Content-Type: application/json' -X POST https://127.0.0.1:18443/api/login -d '{"password":"correct horse battery staple"}' | tr -d '\r')" 'Secure'
+echo "== https (certificate missing -> refuses to start rather than fall back to HTTP)"
+rm -f "$T/etc/pi-agent-console/tls/key.pem"; kill $(jobs -p 2>/dev/null) 2>/dev/null
+OUT=$(PAC_CONFIG="$T/etc/pi-agent-console/config.json" timeout 5 node "$T/opt/pi-agent-console/server.js" 2>&1); has "refuses to start without its certificate" "$OUT" 'refusing to start'
 echo; echo "passed: $PASS   failed: $FAIL"; [ "$FAIL" = 0 ]

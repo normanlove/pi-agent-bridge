@@ -82,6 +82,7 @@ if [ "$CONSOLE" = 1 ]; then
   install -m 644 "$HERE/console/server.js" "$HERE/console/pi-mcp.js" "$HERE/console/set-password.js" "$COPT/"
   install -m 644 "$HERE/console/public/index.html" "$COPT/public/index.html"
   install -m 644 "$HERE/docs/AGENT-GUIDE.md" "$COPT/agent-guide.md"
+  install -m 755 "$HERE/https/setup-https.sh" "$BIN/pi-agent-https"   # kept as a command so HTTPS can be set up or changed later: sudo pi-agent-https tailscale|domain|selfsigned
   TOKRAW() { PI_API_ETC=$ETC PI_API_DATA=$DATA python3 "$OPT/pi_api.py" token create "$1" ${2:+--read} --raw; }
   [ -s "$CHOME/.pi-admin-token" ] || { TOKRAW console-admin > "$CHOME/.pi-admin-token" 2>/dev/null || true; }
   [ -s "$CHOME/.pi-read-token" ]  || { TOKRAW console-read read > "$CHOME/.pi-read-token" 2>/dev/null || true; }
