@@ -12,7 +12,7 @@ set -euo pipefail
 TOKEN=$(cat "${PIAPI_TOKEN_FILE:-$HOME/.piapi-token}")
 BASE=${PIAPI_URL:-http://127.0.0.1:8791/v1}
 export PIAPI_MAX=${PIAPI_MAX:-16000}
-call() { curl -sS -m 960 -H "Authorization: Bearer $TOKEN" "$@"; }
+call() { curl -sS -m 960 -H "Authorization: Bearer $TOKEN" "$@" || printf '{"error": "cannot reach pi-api at %s - is it running? (systemctl status pi-api)"}' "$BASE"; }
 
 fmt_exec() { python3 -c 'import json,sys,os
 d=json.load(sys.stdin)
