@@ -1,0 +1,90 @@
+#!/bin/bash
+# piapi - command-line client for pi-api (by nrmluvdev), made for AI agents. Token: file in $PIAPI_TOKEN_FILE (default ~/.piapi-token); URL: $PIAPI_URL (default http://127.0.0.1:8791/v1). Never print the token.
+# Every command is ONE call; prefer these over several small ones. Output is capped at $PIAPI_MAX chars (default 16000, 0 = no cap).
+#   piapi run 'command' [timeout]       run one shell command on the Pi (as root)
+#   piapi sh [timeout] <<'EOF' ... EOF  run a multi-line script (no quoting/escaping; many steps in one call)
+#   piapi get /path [FROM [TO]]         print a file, or only lines FROM..TO
+#   piapi write /path [mode] <<'EOF' ... EOF   create/replace a whole file from stdin (old version kept by pi-api)
+#   piapi edit /path [--all] <<'EOF'    change a file in place (old version kept). Stdin = one or more blocks:
+#     @@OLD / exact text that must occur once (--all = every match) / @@NEW / replacement text   (then EOF)
+#   piapi put /remote/path ./localfile  upload a local file;   piapi GET|POST|PUT|DELETE /endpoint ['json']  raw API call
+set -euo pipefail
+TOKEN=$(cat "${PIAPI_TOKEN_FILE:-$HOME/.piapi-token}")
+BASE=${PIAPI_URL:-http://127.0.0.1:8791/v1}
+export PIAPI_MAX=${PIAPI_MAX:-16000}
+call() { curl -sS -m 960 -H "Authorization: Bearer $TOKEN" "$@"; }
+
+fmt_exec() { python3 -c 'import json,sys,os
+d=json.load(sys.stdin)
+if "stdout" not in d: print(json.dumps(d)); sys.exit(1)
+o=d.get("stdout","").split("country before use.\n",1)[-1].lstrip("\n")
+m=int(os.environ.get("PIAPI_MAX","16000"))
+if m and len(o)>m:
+    h=int(m*0.6); t=m-h; o=o[:h]+"\n[... %d chars omitted: narrow the command, or set PIAPI_MAX=0 ...]\n"%(len(o)-m)+o[-t:]
+print(o,end="")
+e=d.get("stderr","")
+if m and len(e)>m: e=e[:m]+"\n[stderr truncated]\n"
+print(e,end="",file=sys.stderr)
+c=d.get("exit_code",0)
+if d.get("timed_out"): print("[timed out]",file=sys.stderr)
+if c: print("[exit %s]"%c,file=sys.stderr)
+sys.exit(1 if c else 0)'; }
+
+exec_cmd() { # $1 = command text, $2 = timeout
+  python3 -c 'import json,sys;print(json.dumps({"command":sys.argv[1],"timeout":int(sys.argv[2])}))' "$1" "$2" |
+    call -H 'Content-Type: application/json' -X POST "$BASE/exec" --data-binary @- | fmt_exec; }
+
+fetch() { python3 -c 'import urllib.parse,sys;print(urllib.parse.quote(sys.argv[1]))' "$1" | { read -r q; call "$BASE/files?path=$q"; }; }
+
+put_json() { call -H 'Content-Type: application/json' -X PUT "$BASE/files" --data-binary @- |
+  python3 -c 'import json,sys
+d=json.load(sys.stdin)
+if "bytes" in d: print("saved %s (%s bytes)%s"%(d.get("path"),d.get("bytes")," - new file" if d.get("created") else "; previous version: %s"%d.get("previous_version")))
+else: print(json.dumps(d)); sys.exit(1)'; }
+
+case "${1:-}" in
+  run) [ $# -ge 2 ] || { echo "usage: piapi run 'command' [timeout]"; exit 2; }
+       exec_cmd "$2" "${3:-120}";;
+  sh)  exec_cmd "$(cat)" "${2:-120}";;
+  get) [ $# -ge 2 ] || { echo "usage: piapi get /path [FROM [TO]]"; exit 2; }
+       fetch "$2" | python3 -c 'import json,sys,os
+d=json.load(sys.stdin)
+if "content" not in d: print(json.dumps(d)); sys.exit(0)
+c=d["content"]; a=sys.argv[1:]
+if a:
+    L=c.splitlines(True); f=int(a[0]); t=int(a[1]) if len(a)>1 else f+199
+    c="".join(L[f-1:t])
+    if len(a)<2 and t<len(L): c+="\n[... lines %d-%d of %d shown ...]\n"%(f,t,len(L))
+m=int(os.environ.get("PIAPI_MAX","16000"))
+if m and len(c)>m:
+    c=c[:m]+"\n[... file cut at %d of %d chars: use  piapi get PATH FROM TO  for a range, or PIAPI_MAX=0 ...]\n"%(m,len(c))
+print(c,end="")' "${@:3}";;
+  write) [ $# -ge 2 ] || { echo "usage: piapi write /path [mode] <<'EOF'"; exit 2; }
+       python3 -c 'import json,sys
+d={"path":sys.argv[1],"content":sys.stdin.read()}
+if len(sys.argv)>2: d["mode"]=sys.argv[2]
+print(json.dumps(d))' "$2" "${3:-}" | put_json;;
+  edit) [ $# -ge 2 ] || { echo "usage: piapi edit /path [--all] <<'EOF'   (@@OLD ... @@NEW ... blocks)"; exit 2; }
+       SPEC=$(mktemp); ORIG=$(mktemp); trap 'rm -f "$SPEC" "$ORIG"' EXIT
+       OUT=$(mktemp); trap 'rm -f "$SPEC" "$ORIG" "$OUT"' EXIT
+       cat > "$SPEC"; fetch "$2" > "$ORIG"
+       python3 -c 'import json,sys,re
+spec=open(sys.argv[1]).read(); d=json.load(open(sys.argv[2])); allm=sys.argv[3]=="--all"
+if "content" not in d: print(json.dumps(d)); sys.exit(1)
+txt=d["content"]
+blocks=re.findall(r"^@@OLD\n(.*?)\n@@NEW\n(.*?)(?=\n@@OLD\n|\Z)",spec,re.S|re.M)
+if not blocks: print("edit: no @@OLD / @@NEW blocks found on stdin",file=sys.stderr); sys.exit(1)
+for i,(o,n) in enumerate(blocks,1):
+    if n.endswith("\n"): n=n[:-1]
+    c=txt.count(o)
+    if c==0: print("edit: block %d: OLD text not found - nothing changed"%i,file=sys.stderr); sys.exit(1)
+    if c>1 and not allm: print("edit: block %d: OLD text occurs %d times - add more context or use --all; nothing changed"%(i,c),file=sys.stderr); sys.exit(1)
+    txt=txt.replace(o,n)
+print(json.dumps({"path":sys.argv[4],"content":txt}))
+print("edit: %d block(s) applied"%len(blocks),file=sys.stderr)' "$SPEC" "$ORIG" "${3:-}" "$2" > "$OUT" || exit 1
+       put_json < "$OUT";;
+  put) python3 -c 'import json,sys;print(json.dumps({"path":sys.argv[1],"content":open(sys.argv[2]).read()}))' "$2" "$3" | put_json;;
+  GET|POST|PUT|DELETE) M=$1 P=$2; shift 2
+       if [ $# -gt 0 ]; then call -H 'Content-Type: application/json' -X "$M" "$BASE$P" --data-binary "$1"; else call -X "$M" "$BASE$P"; fi; echo;;
+  *) sed -n 2,12p "$0"; exit 2;;
+esac

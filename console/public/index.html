@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Pi Agent Console</title>
+<style>
+:root{--bg:#0f1220;--panel:#181c30;--line:#2a3050;--ink:#e8eaf3;--mut:#9aa3c4;--acc:#a78bfa;--warn:#fbbf24}
+*{box-sizing:border-box}html,body{margin:0;height:100%}
+body{font:15px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--ink);display:flex;flex-direction:column}
+#login{margin:auto;width:min(92vw,360px);padding:24px;background:var(--panel);border:1px solid var(--line);border-radius:16px;text-align:center}
+input,select,textarea,button{font:inherit;color:inherit;background:#0c0f1d;border:1px solid var(--line);border-radius:10px;padding:9px 11px}
+button{cursor:pointer;background:var(--acc);color:#14102b;border:0;font-weight:700}button.alt{background:#2a3050;color:var(--ink);font-weight:500}
+#app{display:none;flex:1;min-height:0}
+#side{width:230px;border-right:1px solid var(--line);padding:10px;overflow:auto;display:flex;flex-direction:column;gap:6px}
+#side a{display:block;padding:7px 9px;border-radius:8px;color:var(--ink);text-decoration:none;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer}
+#side a:hover,#side a.on{background:#232a4a}
+#main{flex:1;display:flex;flex-direction:column;min-width:0}
+#bar{display:flex;flex-wrap:wrap;gap:8px;padding:10px;border-bottom:1px solid var(--line);align-items:center}
+#log{flex:1;overflow:auto;padding:14px}
+.m{max-width:900px;margin:0 auto 12px;padding:10px 13px;border-radius:12px;white-space:pre-wrap;overflow-wrap:anywhere}
+.u{background:#232a4a}.a{background:var(--panel);border:1px solid var(--line)}.e{border-color:#c0392b;color:#ff9b8f}
+#st{max-width:900px;margin:0 auto;color:var(--mut);font-size:13px;min-height:20px}
+#in{display:flex;gap:8px;padding:10px;border-top:1px solid var(--line)}#in textarea{flex:1;resize:none;height:48px}
+.warn{color:var(--warn);font-size:12.5px}
+@media(max-width:700px){#side{display:none}}
+</style>
+</head>
+<body>
+<div id="login"><h2 style="margin-top:0">Pi Agent Console</h2><p class="warn">Signing in lets an agent manage this Pi.</p>
+  <input id="pw" type="password" placeholder="Password" autocomplete="current-password" style="width:100%;margin-bottom:10px"><button id="go" style="width:100%">Sign in</button><p id="lerr" class="warn"></p></div>
+<div id="app">
+  <div id="side"><button id="new">+ New chat</button><div id="list"></div><button class="alt" id="out" style="margin-top:auto">Sign out</button></div>
+  <div id="main">
+    <div id="bar"><label>Agent <select id="agent"></select></label><label>Model <select id="model"></select></label>
+      <label>Pi access <select id="pi"></select></label><span id="note" class="warn"></span></div>
+    <div id="log"></div><div id="st"></div>
+    <div id="in"><textarea id="msg" placeholder="Ask the agent... (Enter to send, Shift+Enter for a new line)"></textarea><button id="send">Send</button><button id="stop" class="alt" style="display:none">Stop</button></div>
+  </div>
+</div>
+<script>
+(function(){'use strict';
+var $=function(i){return document.getElementById(i)},conv=null,job=null,agents=[],timer=null;
+function api(m,p,b){return fetch(p,{method:m,headers:{'Content-Type':'application/json','X-Requested-With':'pac'},body:b?JSON.stringify(b):undefined}).then(function(r){return r.json().then(function(j){j._s=r.status;return j})})}
+function add(role,text,err){var d=document.createElement('div');d.className='m '+(role==='user'?'u':'a')+(err?' e':'');d.textContent=text;$('log').appendChild(d);$('log').scrollTop=1e9;return d}
+function show(){$('login').style.display='none';$('app').style.display='flex';boot()}
+function boot(){api('GET','/api/agents').then(function(r){if(r._s===401){$('login').style.display='';$('app').style.display='none';return}
+  agents=r.agents;var s=$('agent');s.innerHTML='';agents.forEach(function(a){var o=document.createElement('option');o.value=a.id;o.textContent=a.label+(a.installed?'':' - not installed');s.appendChild(o)});
+  var pi=$('pi');pi.innerHTML='';[['off','Off (chat only)'],r.pi.read?['read','Read-only']:null,r.pi.full?['full','Full (can change things)']:null].forEach(function(x){if(!x)return;var o=document.createElement('option');o.value=x[0];o.textContent=x[1];pi.appendChild(o)});
+  models();lst()})}
+function models(){var a=agents.filter(function(x){return x.id===$('agent').value})[0],s=$('model');s.innerHTML='';((a&&a.models)||['']).forEach(function(m){var o=document.createElement('option');o.value=m;o.textContent=m||'default';s.appendChild(o)});$('note').textContent=a&&!a.tested?'Experimental adapter - not tested by the authors.':''}
+function lst(){api('GET','/api/convs').then(function(r){var l=$('list');l.innerHTML='';(r.convs||[]).forEach(function(c){var a=document.createElement('a');a.textContent=c.title||'Chat';a.className=c.id===conv?'on':'';a.onclick=function(){open(c.id)};l.appendChild(a)})})}
+function open(id){api('GET','/api/conv?id='+id).then(function(c){if(c.error)return;conv=c.id;$('log').innerHTML='';c.messages.forEach(function(m){add(m.role,m.text||(m.error||''),!!m.error)});if(c.agent){$('agent').value=c.agent;models()}lst()})}
+function sendIt(){var t=$('msg').value.trim();if(!t||job)return;$('msg').value='';add('user',t);var d=add('assistant','…');
+  api('POST','/api/chat',{text:t,conv:conv,agent:$('agent').value,model:$('model').value,pi:$('pi').value}).then(function(r){if(r.error){d.textContent=r.error;d.className+=' e';return}
+    conv=r.conv;job=r.job;$('stop').style.display='';$('send').disabled=true;poll(d)})}
+function poll(d){api('GET','/api/job?id='+job).then(function(j){if(j.error&&!('done'in j)){d.textContent=j.error;done();return}
+  if(j.text)d.textContent=j.text;$('st').textContent=j.status||'';$('log').scrollTop=1e9;
+  if(j.done){if(j.error){d.textContent=(j.text?j.text+'\n\n':'')+j.error;d.className+=' e'}done();return}timer=setTimeout(function(){poll(d)},700)})}
+function done(){job=null;$('stop').style.display='none';$('send').disabled=false;$('st').textContent='';lst()}
+$('go').onclick=function(){api('POST','/api/login',{password:$('pw').value}).then(function(r){if(r.ok){$('pw').value='';show()}else $('lerr').textContent=r.error||'Failed'})};
+$('pw').onkeydown=function(e){if(e.key==='Enter')$('go').click()};
+$('send').onclick=sendIt;$('msg').onkeydown=function(e){if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();sendIt()}};
+$('stop').onclick=function(){if(job)api('POST','/api/stop',{job:job})};
+$('agent').onchange=models;$('new').onclick=function(){conv=null;$('log').innerHTML='';lst()};
+$('out').onclick=function(){api('POST','/api/logout').then(function(){location.reload()})};
+api('GET','/api/agents').then(function(r){if(r._s!==401)show()});
+})();
+</script>
+</body>
+</html>

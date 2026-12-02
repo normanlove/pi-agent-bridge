@@ -1,0 +1,68 @@
+# pi-agent-bridge
+
+Give AI agents safe-ish hands on a Raspberry Pi, and a web page to talk to them from your phone.
+
+* **pi-api** - a tiny, dependency-free HTTP API (Python standard library only) that lets an authorised client run commands, read and write files, and control services on the Pi. Token auth with *read* and *admin* scopes, an audit log, automatic version history for every overwritten file, and a trash instead of real deletes.
+* **`piapi`** - a one-word command that AI agents use as their "hands": `piapi sh`, `piapi edit`, `piapi write`, `piapi get`. Built so an agent can do a whole task in a handful of tool calls (important for usage limits).
+* **pi-mcp.js** - the same abilities as an MCP tool server, for agents that prefer tools to a shell (used for Codex).
+* **pi-agent-console** - a small password-protected web chat (no dependencies, Node 18+) that talks to Claude Code, OpenAI Codex, Gemini CLI, GitHub Copilot CLI, OpenCode, Goose and Qwen Code running on the Pi, with a Pi-access switch: *Off / Read-only / Full*.
+* **Install guides** for every agent above (plus Aider and Ollama) in [`agents/INSTALL-AGENTS.md`](agents/INSTALL-AGENTS.md), and a one-line installer for each.
+
+> **Read [SECURITY.md](SECURITY.md) before installing.** pi-api runs commands as **root**. Anyone with an admin token, or who can log in to the console with Pi access on, owns the machine. Keep both on `127.0.0.1` and publish them only behind HTTPS or a private network (Tailscale, WireGuard).
+
+## Quick start
+
+On a 64-bit Raspberry Pi OS / Debian (Pi 4 or 5 recommended; 4 GB+ RAM if you want Claude Code on it):
+
+```bash
+git clone https://github.com/normanlove/pi-agent-bridge.git
+cd pi-agent-bridge
+sudo ./install.sh --console          # asks for a console password; pi-api only: leave out --console
+sudo ./agents/install-agent.sh claude   # or codex, gemini, copilot, opencode, goose, qwen, aider, ollama
+sudo -u piagent -H claude             # sign the agent in once (see agents/INSTALL-AGENTS.md for each agent)
+```
+
+Then open `http://127.0.0.1:8822` on the Pi, or set up HTTPS / a VPN to reach it from elsewhere ([docs/REVERSE-PROXY.md](docs/REVERSE-PROXY.md)), sign in with your console password, pick an agent, set **Pi access**, and ask it to do something ("what is using the disk?").
+
+What the installer does: copies pi-api to `/opt/pi-api`, creates `/etc/pi-api` (tokens, hashed) and `/var/lib/pi-api` (audit log, file history, trash), installs `pi-api` and `piapi` to `/usr/local/bin`, creates an admin token saved to `/root/.pi-api-admin-token`, and starts `pi-api.service` on `127.0.0.1:8791`. With `--console` it also creates an unprivileged `piagent` user, a read and an admin token for it, and `pi-agent-console.service` on `127.0.0.1:8822`.
+
+## Using pi-api directly
+
+```bash
+pi-api token create laptop            # admin token, shown once      (add --read for a look-only token)
+pi-api token list | pi-api token revoke laptop
+T=$(sudo cat /root/.pi-api-admin-token)
+curl -s -H "Authorization: Bearer $T" http://127.0.0.1:8791/v1/info
+curl -s -H "Authorization: Bearer $T" -X POST http://127.0.0.1:8791/v1/exec -d '{"command":"df -h /"}'
+sudo PIAPI_TOKEN_FILE=/root/.pi-api-admin-token piapi sh <<'EOF'
+uptime
+systemctl --failed --no-pager
+EOF
+```
+
+Endpoints (`GET /v1/help` lists them): `GET /v1/health` (no auth), `/v1/info`, `POST /v1/exec`, `GET|PUT|DELETE /v1/files`, `POST /v1/services`, `GET /v1/audit`, `/v1/tokens`. Full agent-facing guide: [docs/AGENT-GUIDE.md](docs/AGENT-GUIDE.md).
+
+## Layout
+
+```
+install.sh / uninstall.sh      installer (supports --prefix DIR for a test install and --no-systemd)
+pi-api/pi_api.py               the API server
+bin/piapi                      the agent command
+console/                       web console: server.js, public/index.html, pi-mcp.js, set-password.js
+agents/                        INSTALL-AGENTS.md and install-agent.sh
+docs/                          AGENT-GUIDE.md, REVERSE-PROXY.md
+tests/selftest.sh              end-to-end test of pi-api + piapi + console on a throwaway port
+```
+
+## Status - what has and has not been tested
+
+Tested by the authors on a Raspberry Pi 5 (Debian 13, Python 3.13, Node 20): pi-api (all endpoints, token scopes), `piapi` (every subcommand), the MCP tool server, the console login, chat, stop and conversation storage with **Claude Code** and **OpenAI Codex**, and a sandboxed `install.sh --prefix` run (`tests/selftest.sh`).
+**Not tested:** the Gemini CLI, Copilot CLI, OpenCode, Goose and Qwen Code adapters (they use each project's documented non-interactive flags, labelled *experimental* in the UI), the agent installers other than the two above, a fresh-SD-card install, and 32-bit OS. Agent CLIs change quickly: if a flag has moved, the adapter lives in one object in `console/server.js`.
+
+## Uninstall
+
+`sudo ./uninstall.sh` removes the services, `/opt` files and the commands; it keeps `/etc/pi-api`, `/var/lib/pi-api` and `/var/lib/pi-agent-console` unless you add `--purge`.
+
+## Licence
+
+MIT - see [LICENSE](LICENSE). Each AI agent is a separate product with its own licence and terms; you need your own account or API key for it. Provided as is, with no warranty: you are giving software remote control of your computer.
